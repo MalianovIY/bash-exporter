@@ -79,8 +79,11 @@ Validation rules:
 - `stderr` alone does not make the run fail if `exit code = 0` and `stdout` is valid.
 
 Default limits:
-- `stdout`: `1 MiB`
+- `stdout`: `5 MiB`
 - `stderr` ring buffer: `64 KiB`
+
+HTTP behavior:
+- `/metrics` response write timeout: `10s`
 
 If `stdout` exceeds the limit:
 - the run is marked as `stdout_too_large`;
@@ -101,6 +104,8 @@ Usage of ./bash-exporter:
         Interval for metrics collection in seconds (default 300)
   -labels string
         additional labels (default "exporter_hostname,exporter_script_name")
+  -max-stdout-bytes int
+        Maximum script stdout size in bytes (default 5242880)
   -path string
         path to directory with bash scripts (default "/scripts")
   -prefix string
@@ -109,6 +114,8 @@ Usage of ./bash-exporter:
         Timeout for script execution in seconds (default = interval)
   -web.listen-address string
         Address on which to expose metrics (default "localhost:9300")
+  -web.write-timeout int
+        Write timeout for /metrics responses in seconds (default 10)
 ```
 
 ## Quick start

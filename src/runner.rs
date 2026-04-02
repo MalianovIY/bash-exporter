@@ -1,8 +1,8 @@
 use crate::config::Config;
 use crate::model::ExecutionErrorReason;
-use std::fs;
 use std::collections::VecDeque;
 use std::ffi::OsStr;
+use std::fs;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -97,8 +97,9 @@ pub fn execute_script(path: &Path, config: &Config) -> Result<ExecutionSuccess, 
             }
             Err(error) => {
                 kill_process_group(child_pid);
-                let _stdout_result =
-                    stdout_handle.join().unwrap_or_else(|_| StdoutReadResult::default());
+                let _stdout_result = stdout_handle
+                    .join()
+                    .unwrap_or_else(|_| StdoutReadResult::default());
                 let stderr_ring = stderr_handle.join().unwrap_or_default();
                 return Err(ExecutionFailure {
                     reason: ExecutionErrorReason::SpawnFailed,
@@ -111,7 +112,9 @@ pub fn execute_script(path: &Path, config: &Config) -> Result<ExecutionSuccess, 
         }
     };
 
-    let stdout_result = stdout_handle.join().unwrap_or_else(|_| StdoutReadResult::default());
+    let stdout_result = stdout_handle
+        .join()
+        .unwrap_or_else(|_| StdoutReadResult::default());
     let stderr_ring = stderr_handle.join().unwrap_or_default();
     let duration = start.elapsed();
 
@@ -149,7 +152,11 @@ pub fn execute_script(path: &Path, config: &Config) -> Result<ExecutionSuccess, 
             stderr_ring,
             duration,
             exit_code: exit_status.code(),
-            detail: format!("script {} exited with status {:?}", path.display(), exit_status.code()),
+            detail: format!(
+                "script {} exited with status {:?}",
+                path.display(),
+                exit_status.code()
+            ),
         });
     }
 
@@ -253,6 +260,7 @@ mod tests {
             prefix: String::new(),
             timeout: Duration::from_secs(timeout_secs),
             listen_address: "localhost:9300".to_string(),
+            web_write_timeout: Duration::from_secs(10),
             scheduler_tick: Duration::from_secs(1),
             max_stdout_bytes,
             stderr_ring_bytes: 1024,

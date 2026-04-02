@@ -119,7 +119,11 @@ fn render_script_internal_metrics(output: &mut String, input: &RenderInput) {
                 output,
                 "bash_exporter_script_up",
                 &base_labels,
-                if script.last_completed_successful { "1" } else { "0" },
+                if script.last_completed_successful {
+                    "1"
+                } else {
+                    "0"
+                },
             );
         }
 
@@ -296,7 +300,9 @@ fn escape_label_value(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::render_metrics;
-    use crate::model::{AppState, FamilyMeta, MetricType, ParsedSnapshot, RenderInput, ScriptState};
+    use crate::model::{
+        AppState, FamilyMeta, MetricType, ParsedSnapshot, RenderInput, ScriptState,
+    };
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
@@ -325,7 +331,8 @@ mod tests {
             fingerprint: "demo".to_string(),
         };
 
-        let mut script = ScriptState::new("sample.sh".to_string(), PathBuf::from("/tmp/sample.sh"), 0);
+        let mut script =
+            ScriptState::new("sample.sh".to_string(), PathBuf::from("/tmp/sample.sh"), 0);
         script.has_completed = true;
         script.last_completed_successful = true;
         script.last_metrics_emitted = 1;

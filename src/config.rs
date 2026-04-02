@@ -9,8 +9,9 @@ pub const DEFAULT_LISTEN_ADDRESS: &str = "localhost:9300";
 pub const DEFAULT_SCRIPTS_PATH: &str = "/scripts";
 pub const DEFAULT_LABELS: &str = "exporter_hostname,exporter_script_name";
 pub const SCHEDULER_TICK_SECS: u64 = 1;
-pub const MAX_STDOUT_BYTES: usize = 1024 * 1024;
+pub const MAX_STDOUT_BYTES: usize = 5 * 1024 * 1024;
 pub const STDERR_RING_BYTES: usize = 64 * 1024;
+pub const DEFAULT_WEB_WRITE_TIMEOUT_SECS: u64 = 10;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExporterLabel {
@@ -45,6 +46,7 @@ pub struct Config {
     pub prefix: String,
     pub timeout: Duration,
     pub listen_address: String,
+    pub web_write_timeout: Duration,
     pub scheduler_tick: Duration,
     pub max_stdout_bytes: usize,
     pub stderr_ring_bytes: usize,
@@ -94,12 +96,14 @@ impl Config {
         let mut prefix = String::new();
         let mut timeout_secs: Option<u64> = None;
         let mut listen_address = DEFAULT_LISTEN_ADDRESS.to_string();
+        let mut web_write_timeout_secs = DEFAULT_WEB_WRITE_TIMEOUT_SECS;
+        let mut max_stdout_bytes = MAX_STDOUT_BYTES;
 
         let mut index = 1usize;
         while index < args.len() {
-            let arg = args[index]
-                .to_str()
-                .ok_or_else(|| ConfigError::new("non-utf8 CLI argument is not supported".to_string()))?;
+            let arg = args[index].to_str().ok_or_else(|| {
+                ConfigError::new("non-utf8 CLI argument is not supported".to_string())
+            })?;
 
             match arg {
                 "--help" | "-help" | "-h" => {
@@ -127,8 +131,15 @@ impl Config {
                 "--timeout" | "-timeout" => {
                     timeout_secs = Some(next_u64_value(&args, &mut index, "timeout")?);
                 }
+                "--max-stdout-bytes" | "-max-stdout-bytes" => {
+                    max_stdout_bytes = next_usize_value(&args, &mut index, "max-stdout-bytes")?;
+                }
                 "--web.listen-address" | "-web.listen-address" => {
                     listen_address = next_string_value(&args, &mut index, "web.listen-address")?;
+                }
+                "--web.write-timeout" | "-web.write-timeout" => {
+                    web_write_timeout_secs =
+                        next_u64_value(&args, &mut index, "web.write-timeout")?;
                 }
                 unknown if unknown.starts_with('-') => {
                     return Err(ConfigError::new(format!(
@@ -146,12 +157,28 @@ impl Config {
         }
 
         if interval_secs == 0 {
-            return Err(ConfigError::new("interval must be greater than 0".to_string()));
+            return Err(ConfigError::new(
+                "interval must be greater than 0".to_string(),
+            ));
         }
 
         let timeout_secs = timeout_secs.unwrap_or(interval_secs);
         if timeout_secs == 0 {
-            return Err(ConfigError::new("timeout must be greater than 0".to_string()));
+            return Err(ConfigError::new(
+                "timeout must be greater than 0".to_string(),
+            ));
+        }
+
+        if max_stdout_bytes == 0 {
+            return Err(ConfigError::new(
+                "max-stdout-bytes must be greater than 0".to_string(),
+            ));
+        }
+
+        if web_write_timeout_secs == 0 {
+            return Err(ConfigError::new(
+                "web.write-timeout must be greater than 0".to_string(),
+            ));
         }
 
         if hostname.is_empty() {
@@ -167,15 +194,16 @@ impl Config {
             prefix,
             timeout: Duration::from_secs(timeout_secs),
             listen_address,
+            web_write_timeout: Duration::from_secs(web_write_timeout_secs),
             scheduler_tick: Duration::from_secs(SCHEDULER_TICK_SECS),
-            max_stdout_bytes: MAX_STDOUT_BYTES,
+            max_stdout_bytes,
             stderr_ring_bytes: STDERR_RING_BYTES,
         }))
     }
 
     pub fn help_text(program_name: &str) -> String {
         format!(
-            "Usage of {program_name}:\n  -debug\n    \tDebug log level\n  -hostname string\n    \thostname label value; if empty, use system hostname\n  -interval int\n    \tInterval for metrics collection in seconds (default {DEFAULT_INTERVAL_SECS})\n  -labels string\n    \tadditional labels (default \"{DEFAULT_LABELS}\")\n  -path string\n    \tpath to directory with bash scripts (default \"{DEFAULT_SCRIPTS_PATH}\")\n  -prefix string\n    \tPrefix for metrics (default \"\")\n  -timeout int\n    \tTimeout for script execution in seconds (default = interval)\n  -web.listen-address string\n    \tAddress on which to expose metrics (default \"{DEFAULT_LISTEN_ADDRESS}\")"
+            "Usage of {program_name}:\n  -debug\n    \tDebug log level\n  -hostname string\n    \thostname label value; if empty, use system hostname\n  -interval int\n    \tInterval for metrics collection in seconds (default {DEFAULT_INTERVAL_SECS})\n  -labels string\n    \tadditional labels (default \"{DEFAULT_LABELS}\")\n  -max-stdout-bytes int\n    \tMaximum script stdout size in bytes (default {MAX_STDOUT_BYTES})\n  -path string\n    \tpath to directory with bash scripts (default \"{DEFAULT_SCRIPTS_PATH}\")\n  -prefix string\n    \tPrefix for metrics (default \"\")\n  -timeout int\n    \tTimeout for script execution in seconds (default = interval)\n  -web.listen-address string\n    \tAddress on which to expose metrics (default \"{DEFAULT_LISTEN_ADDRESS}\")\n  -web.write-timeout int\n    \tWrite timeout for /metrics responses in seconds (default {DEFAULT_WEB_WRITE_TIMEOUT_SECS})"
         )
     }
 
@@ -194,7 +222,11 @@ impl ConfigError {
     }
 }
 
-fn next_string_value(args: &[OsString], index: &mut usize, flag: &str) -> Result<String, ConfigError> {
+fn next_string_value(
+    args: &[OsString],
+    index: &mut usize,
+    flag: &str,
+) -> Result<String, ConfigError> {
     *index += 1;
     args.get(*index)
         .and_then(|value| value.to_str())
@@ -209,6 +241,17 @@ fn next_u64_value(args: &[OsString], index: &mut usize, flag: &str) -> Result<u6
     let value = next_string_value(args, index, flag)?;
     value
         .parse::<u64>()
+        .map_err(|_| ConfigError::new(format!("invalid integer for flag {flag}: {value}")))
+}
+
+fn next_usize_value(
+    args: &[OsString],
+    index: &mut usize,
+    flag: &str,
+) -> Result<usize, ConfigError> {
+    let value = next_string_value(args, index, flag)?;
+    value
+        .parse::<usize>()
         .map_err(|_| ConfigError::new(format!("invalid integer for flag {flag}: {value}")))
 }
 
@@ -236,10 +279,15 @@ fn system_hostname() -> Result<String, ConfigError> {
     let mut buffer = [0u8; 256];
     let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
     if result != 0 {
-        return Err(ConfigError::new("failed to resolve system hostname".to_string()));
+        return Err(ConfigError::new(
+            "failed to resolve system hostname".to_string(),
+        ));
     }
 
-    let len = buffer.iter().position(|value| *value == 0).unwrap_or(buffer.len());
+    let len = buffer
+        .iter()
+        .position(|value| *value == 0)
+        .unwrap_or(buffer.len());
     String::from_utf8(buffer[..len].to_vec())
         .map_err(|_| ConfigError::new("system hostname is not valid UTF-8".to_string()))
 }
@@ -261,6 +309,8 @@ mod tests {
         assert_eq!(config.interval.as_secs(), 300);
         assert_eq!(config.timeout.as_secs(), 300);
         assert_eq!(config.listen_address, "localhost:9300");
+        assert_eq!(config.web_write_timeout.as_secs(), 10);
+        assert_eq!(config.max_stdout_bytes, 5 * 1024 * 1024);
         assert!(config.inject_hostname_label());
         assert!(config.inject_script_name_label());
     }
@@ -276,6 +326,10 @@ mod tests {
             OsString::from("20"),
             OsString::from("-labels"),
             OsString::from("exporter_hostname"),
+            OsString::from("-max-stdout-bytes"),
+            OsString::from("4096"),
+            OsString::from("-web.write-timeout"),
+            OsString::from("12"),
         ];
         let result = Config::parse_args(args).unwrap();
         let config = match result {
@@ -286,6 +340,8 @@ mod tests {
         assert!(config.debug);
         assert_eq!(config.interval.as_secs(), 15);
         assert_eq!(config.timeout.as_secs(), 20);
+        assert_eq!(config.max_stdout_bytes, 4096);
+        assert_eq!(config.web_write_timeout.as_secs(), 12);
         assert!(config.inject_hostname_label());
         assert!(!config.inject_script_name_label());
     }

@@ -50,8 +50,14 @@ pub struct ParsedSnapshot {
 impl ParsedSnapshot {
     pub fn from_samples(samples: Vec<NormalizedSample>) -> Self {
         let emitted_samples = samples.len();
-        let family_names = samples.iter().map(|sample| sample.metric_name.clone()).collect();
-        let series_fingerprints = samples.iter().map(|sample| sample.fingerprint.clone()).collect();
+        let family_names = samples
+            .iter()
+            .map(|sample| sample.metric_name.clone())
+            .collect();
+        let series_fingerprints = samples
+            .iter()
+            .map(|sample| sample.fingerprint.clone())
+            .collect();
         Self {
             samples,
             family_names,

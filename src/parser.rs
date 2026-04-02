@@ -224,8 +224,9 @@ mod tests {
             prefix: "demo_".to_string(),
             timeout: Duration::from_secs(300),
             listen_address: "localhost:9300".to_string(),
+            web_write_timeout: Duration::from_secs(10),
             scheduler_tick: Duration::from_secs(1),
-            max_stdout_bytes: 1024 * 1024,
+            max_stdout_bytes: 5 * 1024 * 1024,
             stderr_ring_bytes: 64 * 1024,
         }
     }
@@ -244,7 +245,10 @@ mod tests {
         assert_eq!(sample.metric_name, "demo_metric");
         assert_eq!(sample.labels.get("host").unwrap(), "localhost");
         assert_eq!(sample.labels.get("exporter_hostname").unwrap(), "node1");
-        assert_eq!(sample.labels.get("exporter_script_name").unwrap(), "sample.sh");
+        assert_eq!(
+            sample.labels.get("exporter_script_name").unwrap(),
+            "sample.sh"
+        );
     }
 
     #[test]

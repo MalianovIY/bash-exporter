@@ -75,7 +75,12 @@ fn scheduler_loop(shared: Arc<SharedState>) {
                             .scripts
                             .get_mut(&spec.script_id)
                             .and_then(|script| script.last_successful_parsed_snapshot.take());
-                        release_snapshot_ownership(&mut state, &spec.script_id, old_snapshot.as_ref(), None);
+                        release_snapshot_ownership(
+                            &mut state,
+                            &spec.script_id,
+                            old_snapshot.as_ref(),
+                            None,
+                        );
                         if let Some(script) = state.scripts.get_mut(&spec.script_id) {
                             script.running = false;
                             script.has_completed = true;
@@ -131,11 +136,18 @@ fn discover_scripts(path: &Path) -> Result<Vec<ScriptSpec>, String> {
     Ok(scripts)
 }
 
-fn sync_registry(shared: &Arc<SharedState>, discovered: Vec<ScriptSpec>, now_epoch: u64) -> Vec<ScriptSpec> {
+fn sync_registry(
+    shared: &Arc<SharedState>,
+    discovered: Vec<ScriptSpec>,
+    now_epoch: u64,
+) -> Vec<ScriptSpec> {
     let mut due = Vec::new();
     let mut state = shared.state.write().expect("state lock poisoned");
     let mut state_changed = false;
-    let discovered_ids: BTreeSet<_> = discovered.iter().map(|script| script.script_id.clone()).collect();
+    let discovered_ids: BTreeSet<_> = discovered
+        .iter()
+        .map(|script| script.script_id.clone())
+        .collect();
 
     let existing_ids: Vec<_> = state.scripts.keys().cloned().collect();
     for script_id in existing_ids {
@@ -150,7 +162,9 @@ fn sync_registry(shared: &Arc<SharedState>, discovered: Vec<ScriptSpec>, now_epo
                 }
             }
             if remove_now {
-                log_warn(&format!("script {script_id} disappeared from directory; removing state"));
+                log_warn(&format!(
+                    "script {script_id} disappeared from directory; removing state"
+                ));
                 remove_script_locked(&mut state, &script_id);
                 state_changed = true;
             }
@@ -181,8 +195,9 @@ fn sync_registry(shared: &Arc<SharedState>, discovered: Vec<ScriptSpec>, now_epo
             if script_state.running {
                 while now_epoch >= script_state.next_due_epoch {
                     increment_counter(&mut script_state.schedule_skip_counters, "still_running");
-                    script_state.next_due_epoch =
-                        script_state.next_due_epoch.saturating_add(shared.config.interval.as_secs());
+                    script_state.next_due_epoch = script_state
+                        .next_due_epoch
+                        .saturating_add(shared.config.interval.as_secs());
                     launched_any = true;
                 }
                 continue;
@@ -193,7 +208,8 @@ fn sync_registry(shared: &Arc<SharedState>, discovered: Vec<ScriptSpec>, now_epo
                 script_state.last_start_epoch = Some(now_epoch);
                 script_state.last_finish_epoch = None;
                 script_state.last_error_reason = None;
-                script_state.next_due_epoch = now_epoch.saturating_add(shared.config.interval.as_secs());
+                script_state.next_due_epoch =
+                    now_epoch.saturating_add(shared.config.interval.as_secs());
                 launched_any = true;
                 add_due = Some(script.clone());
             }
@@ -239,7 +255,11 @@ fn run_script_once(shared: Arc<SharedState>, spec: ScriptSpec) {
                 }
                 let stderr_text = String::from_utf8_lossy(&execution.stderr_ring);
                 if shared.config.debug && !stderr_text.trim().is_empty() {
-                    log_debug(&format!("{} stderr: {}", spec.script_name, stderr_text.trim()));
+                    log_debug(&format!(
+                        "{} stderr: {}",
+                        spec.script_name,
+                        stderr_text.trim()
+                    ));
                 }
                 apply_success(
                     &shared,
@@ -293,8 +313,9 @@ fn apply_success(
 ) {
     let now_epoch = unix_now();
     let mut state = shared.state.write().expect("state lock poisoned");
-    state.global_skipped_samples_total =
-        state.global_skipped_samples_total.saturating_add(local_skipped_samples);
+    state.global_skipped_samples_total = state
+        .global_skipped_samples_total
+        .saturating_add(local_skipped_samples);
 
     if state
         .scripts
@@ -318,7 +339,13 @@ fn apply_success(
     let mut accepted_samples = Vec::new();
     let mut skipped_samples = 0u64;
     for sample in parsed_snapshot.samples {
-        if !validate_family(&mut state, &script_name, &sample.metric_name, sample.metric_type.as_ref(), sample.help.as_deref()) {
+        if !validate_family(
+            &mut state,
+            &script_name,
+            &sample.metric_name,
+            sample.metric_type.as_ref(),
+            sample.help.as_deref(),
+        ) {
             skipped_samples = skipped_samples.saturating_add(1);
             continue;
         }
@@ -339,14 +366,20 @@ fn apply_success(
         accepted_samples.push(sample);
     }
 
-    state.global_skipped_samples_total =
-        state.global_skipped_samples_total.saturating_add(skipped_samples);
+    state.global_skipped_samples_total = state
+        .global_skipped_samples_total
+        .saturating_add(skipped_samples);
     let new_snapshot = ParsedSnapshot::from_samples(accepted_samples);
     let old_snapshot = state
         .scripts
         .get_mut(script_id)
         .and_then(|script| script.last_successful_parsed_snapshot.take());
-    release_snapshot_ownership(&mut state, script_id, old_snapshot.as_ref(), Some(&new_snapshot.series_fingerprints));
+    release_snapshot_ownership(
+        &mut state,
+        script_id,
+        old_snapshot.as_ref(),
+        Some(&new_snapshot.series_fingerprints),
+    );
     for fingerprint in &new_snapshot.series_fingerprints {
         state
             .series_owner
@@ -487,7 +520,12 @@ fn release_snapshot_ownership(
 
 fn remove_script_locked(state: &mut AppState, script_id: &str) {
     if let Some(script) = state.scripts.remove(script_id) {
-        release_snapshot_ownership(state, script_id, script.last_successful_parsed_snapshot.as_ref(), None);
+        release_snapshot_ownership(
+            state,
+            script_id,
+            script.last_successful_parsed_snapshot.as_ref(),
+            None,
+        );
     }
 }
 
@@ -522,7 +560,7 @@ fn run_http_server(shared: Arc<SharedState>) -> Result<(), String> {
 
 fn handle_connection(mut stream: TcpStream, shared: &Arc<SharedState>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(shared.config.web_write_timeout));
 
     let mut request = [0u8; 8192];
     let bytes_read = match stream.read(&mut request) {
@@ -623,6 +661,7 @@ mod tests {
             prefix: String::new(),
             timeout: Duration::from_secs(5),
             listen_address: "localhost:9300".to_string(),
+            web_write_timeout: Duration::from_secs(10),
             scheduler_tick: Duration::from_secs(1),
             max_stdout_bytes: 1024,
             stderr_ring_bytes: 1024,
